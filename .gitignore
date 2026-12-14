@@ -1,0 +1,5 @@
+# Uploaded archive payload — never commit (8 GB)
+.upload/
+
+# Extracted payload — decide later what of it belongs in git
+payload/

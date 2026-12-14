@@ -1,0 +1,737 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Загрузка архива · песочница</title>
+<style>
+  :root {
+    --bg: #0e0f13; --card: #17181f; --line: #262733; --text: #e7e8ee;
+    --muted: #8b8da0; --accent: #6ea8fe; --ok: #3ecf8e; --warn: #e8b339; --err: #f26d7d;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  main { max-width: 880px; margin: 0 auto; padding: 28px 16px 60px; }
+  h1 { font-size: 24px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 22px; font-size: 14px; }
+  .card {
+    background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+    padding: 18px; margin-bottom: 16px;
+  }
+  .hidden { display: none !important; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .row { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+  .row.between { justify-content: space-between; }
+  #drop {
+    border: 2px dashed #33344a; border-radius: 10px; padding: 26px 16px;
+    text-align: center; color: var(--muted); cursor: pointer; transition: .15s;
+    margin-bottom: 14px;
+  }
+  #drop.hover, #drop:hover { border-color: var(--accent); color: var(--text); }
+  #drop b { color: var(--accent); }
+  label { font-size: 13px; color: var(--muted); display: inline-flex; gap: 8px; align-items: center; }
+  select, button {
+    background: #20212c; color: var(--text); border: 1px solid var(--line);
+    border-radius: 8px; padding: 8px 14px; font-size: 14px; cursor: pointer;
+  }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #0b1220; font-weight: 600; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button.danger { color: var(--err); }
+  .bar {
+    height: 22px; background: #101118; border: 1px solid var(--line);
+    border-radius: 11px; overflow: hidden; margin: 12px 0;
+  }
+  #fill { height: 100%; width: 0%; background: linear-gradient(90deg, #3f8cff, #6ea8fe); transition: width .3s; }
+  #fill.done { background: var(--ok); }
+  .stats { font-variant-numeric: tabular-nums; font-size: 14px; color: var(--muted); }
+  .stats b { color: var(--text); font-weight: 600; }
+  #pct { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  #grid { width: 100%; display: block; margin-top: 14px; image-rendering: pixelated; }
+  .dots { display: flex; gap: 7px; margin-top: 14px; align-items: center; }
+  .dot { width: 11px; height: 11px; border-radius: 50%; background: #2c2d3d; }
+  .dot.busy { background: var(--warn); animation: pulse 1s infinite alternate; }
+  @keyframes pulse { from { opacity: .45; } to { opacity: 1; } }
+  #log {
+    font: 12px/1.7 ui-monospace, Menlo, Consolas, monospace; color: var(--muted);
+    max-height: 170px; overflow-y: auto; white-space: pre-wrap; word-break: break-all;
+  }
+  .log-line.err { color: var(--err); }
+  .log-line.warn { color: var(--warn); }
+  .hash {
+    font: 12px ui-monospace, Menlo, Consolas, monospace; background: #101118;
+    border: 1px solid var(--line); border-radius: 8px; padding: 10px;
+    word-break: break-all; user-select: all; color: var(--ok); margin: 8px 0;
+  }
+  #msgBody p { margin: 6px 0; }
+  #msgTitle { margin: 0 0 10px; font-size: 17px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>📦 Загрузка архива в песочницу</h1>
+    <p class="sub">Частями, несколькими параллельными потоками · SHA-256 каждого чанка · возобновляемо после обрыва</p>
+  </header>
+
+  <section class="card" id="cardFile">
+    <div id="drop">Перетащите архив сюда или <b>выберите файл</b>
+      <input type="file" id="file" hidden>
+    </div>
+    <div class="row">
+      <label>Чанк <select id="chunkSize">
+        <option value="4">4 МБ</option>
+        <option value="8" selected>8 МБ</option>
+        <option value="16">16 МБ</option>
+      </select></label>
+      <label>Потоков <select id="streams">
+        <option value="2">2</option>
+        <option value="4">4</option>
+        <option value="6" selected>6</option>
+        <option value="8">8</option>
+      </select></label>
+      <button class="primary" id="btnStart" disabled>Начать загрузку</button>
+    </div>
+    <div class="muted" id="fileInfo" style="margin-top:10px"></div>
+  </section>
+
+  <section class="card hidden" id="cardProgress">
+    <div class="row between">
+      <span id="phaseLabel">Загрузка по частям</span>
+      <span id="pct">0%</span>
+    </div>
+    <div class="bar"><div id="fill"></div></div>
+    <div class="row between stats">
+      <span id="bytes">—</span>
+      <span id="speed">—</span>
+      <span id="eta">—</span>
+    </div>
+    <canvas id="grid" height="40"></canvas>
+    <div class="dots" id="dots"></div>
+    <div class="row" style="margin-top:16px">
+      <button id="btnPause">Пауза</button>
+      <button class="danger" id="btnReset">Сбросить</button>
+    </div>
+  </section>
+
+  <section class="card hidden" id="msgCard">
+    <h3 id="msgTitle"></h3>
+    <div id="msgBody"></div>
+  </section>
+
+  <section class="card">
+    <div class="muted" style="margin-bottom:6px">Журнал</div>
+    <div id="log"></div>
+  </section>
+</main>
+
+<script>
+'use strict';
+
+const $ = (id) => document.getElementById(id);
+
+let file = null;
+let session = null;         // publicStatus of active session
+let pendingResume = null;   // uploading session awaiting file re-pick
+let done = new Set();
+let inflight = new Set();
+let cursor = 0;
+let doneBytes = 0;
+let running = false;
+let paused = false;
+let epoch = 0;
+let completionStarted = false;
+let phase = 'idle';         // idle | uploading | assembling | done | error
+let downscaling = false;
+let speedEma = 0;
+let lastSampleT = 0;
+let lastSampleB = 0;
+let drawPending = false;
+let pollTimer = null;
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+class TooBig extends Error {}
+class PauseSignal extends Error {}
+class FatalChunk extends Error {}
+
+// ------------------------------------------------------------------ util --
+
+function log(msg, cls) {
+  const el = document.createElement('div');
+  el.className = 'log-line ' + (cls || '');
+  el.textContent = new Date().toLocaleTimeString() + ' · ' + msg;
+  const box = $('log');
+  box.prepend(el);
+  while (box.children.length > 200) box.lastChild.remove();
+}
+
+async function api(path, opts = {}) {
+  const o = Object.assign({}, opts);
+  if (o.body && typeof o.body !== 'string' && !(o.body instanceof ArrayBuffer)) {
+    o.body = JSON.stringify(o.body);
+    o.headers = Object.assign({ 'content-type': 'application/json' }, o.headers || {});
+  }
+  const r = await fetch(path, o);
+  let data = null;
+  try { data = await r.json(); } catch {}
+  if (!r.ok) {
+    const e = new Error((data && data.error) || 'HTTP ' + r.status);
+    e.status = r.status;
+    e.data = data;
+    throw e;
+  }
+  return data;
+}
+
+function fmtBytes(n) {
+  if (n == null || !isFinite(n)) return '—';
+  const u = ['Б', 'КБ', 'МБ', 'ГБ', 'ТБ'];
+  let i = 0, v = n;
+  while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+  return v.toFixed(i === 0 || v >= 100 ? 0 : 2) + ' ' + u[i];
+}
+
+function fmtTime(s) {
+  if (!isFinite(s) || s < 0) return '—';
+  s = Math.round(s);
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  return h ? h + ' ч ' + m + ' мин' : m ? m + ' мин ' + sec + ' с' : sec + ' с';
+}
+
+async function sha256Hex(buf) {
+  const d = await crypto.subtle.digest('SHA-256', buf);
+  return Array.from(new Uint8Array(d)).map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function chunkLen(i) {
+  return Math.min(session.chunkSize, session.size - i * session.chunkSize);
+}
+
+// ------------------------------------------------------------ file select --
+
+const drop = $('drop');
+drop.addEventListener('click', () => $('file').click());
+$('file').addEventListener('change', (e) => setFile(e.target.files[0]));
+['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, (e) => {
+  e.preventDefault(); drop.classList.add('hover');
+}));
+['dragleave', 'drop'].forEach((ev) => drop.addEventListener(ev, (e) => {
+  e.preventDefault(); drop.classList.remove('hover');
+}));
+drop.addEventListener('drop', (e) => {
+  if (e.dataTransfer.files && e.dataTransfer.files[0]) setFile(e.dataTransfer.files[0]);
+});
+
+function setFile(f) {
+  if (!f) return;
+  file = f;
+  $('fileInfo').textContent = f.name + ' · ' + fmtBytes(f.size);
+  if (pendingResume) {
+    const match = f.name === pendingResume.originalName && f.size === pendingResume.size;
+    $('btnStart').disabled = !match;
+    $('btnStart').textContent = match ? 'Продолжить загрузку' : '⚠ Файл не совпадёт с сессией';
+    if (!match) log('Файл не совпадает с незавершённой сессией (нужно: ' + pendingResume.originalName + ', ' + fmtBytes(pendingResume.size) + ')', 'err');
+  } else {
+    $('btnStart').disabled = false;
+    $('btnStart').textContent = 'Начать загрузку';
+  }
+}
+
+// ----------------------------------------------------------- progress UI --
+
+function setPhase(ph) {
+  phase = ph;
+  const showBar = ph === 'uploading' || ph === 'assembling';
+  $('cardProgress').classList.toggle('hidden', !showBar);
+  $('phaseLabel').textContent = ph === 'assembling' ? 'Сборка архива на сервере…' : 'Загрузка по частям';
+  $('btnPause').disabled = ph !== 'uploading';
+  updateUI();
+  drawSoon();
+}
+
+function updateUI() {
+  if (!session) return;
+  const total = session.size;
+  const shown = phase === 'assembling' ? (session.assembledBytes || 0) : doneBytes;
+  const pct = total ? Math.min(100, (shown / total) * 100) : 0;
+  $('pct').textContent = pct.toFixed(1) + '%';
+  $('fill').style.width = pct + '%';
+  $('fill').classList.toggle('done', phase === 'done');
+  $('bytes').innerHTML = '<b>' + fmtBytes(shown) + '</b> / ' + fmtBytes(total) +
+    ' · чанков: <b>' + done.size + '/' + session.totalChunks + '</b>';
+  if (phase === 'uploading' && speedEma > 0) {
+    $('speed').innerHTML = '<b>' + fmtBytes(speedEma) + '/с</b>';
+    $('eta').innerHTML = 'осталось ≈ <b>' + fmtTime((total - doneBytes) / speedEma) + '</b>';
+  } else if (phase === 'assembling') {
+    $('speed').textContent = 'проверка и склейка частей';
+    $('eta').textContent = '';
+  } else {
+    $('speed').textContent = '—';
+    $('eta').textContent = '—';
+  }
+}
+
+function sampleSpeed() {
+  if (phase !== 'uploading' || !running) { speedEma = 0; return; }
+  const now = performance.now();
+  if (lastSampleT) {
+    const dt = (now - lastSampleT) / 1000;
+    const inst = (doneBytes - lastSampleB) / dt;
+    if (inst > 0) speedEma = speedEma ? speedEma * 0.65 + inst * 0.35 : inst;
+  }
+  lastSampleT = now;
+  lastSampleB = doneBytes;
+}
+
+function renderDots(n) {
+  const box = $('dots');
+  box.textContent = '';
+  for (let i = 0; i < n; i++) {
+    const d = document.createElement('span');
+    d.className = 'dot';
+    d.title = 'поток ' + (i + 1);
+    box.appendChild(d);
+  }
+}
+function setDot(i, cls) {
+  const d = $('dots').children[i];
+  if (d) d.className = 'dot' + (cls ? ' ' + cls : '');
+}
+
+// ------------------------------------------------------------ chunk grid --
+
+function drawSoon() {
+  if (drawPending) return;
+  drawPending = true;
+  requestAnimationFrame(() => { drawPending = false; drawGrid(); });
+}
+
+function drawGrid() {
+  const cv = $('grid');
+  const ctx = cv.getContext('2d');
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  if (!session) return;
+  const total = session.totalChunks;
+  const cell = 9, gap = 1;
+  const cols = Math.max(8, Math.floor(cv.clientWidth / (cell + gap)));
+  const rows = Math.ceil(total / cols);
+  cv.height = rows * (cell + gap) + 2;
+  cv.width = cols * (cell + gap);
+  for (let i = 0; i < total; i++) {
+    const x = (i % cols) * (cell + gap);
+    const y = Math.floor(i / cols) * (cell + gap);
+    ctx.fillStyle = done.has(i) ? '#3ecf8e' : inflight.has(i) ? '#e8b339' : '#23232d';
+    ctx.fillRect(x, y, cell, cell);
+  }
+}
+window.addEventListener('resize', drawSoon);
+
+// ------------------------------------------------------- message cards ----
+
+function showMsg(title, builder) {
+  $('msgCard').classList.remove('hidden');
+  $('msgTitle').textContent = title;
+  const b = $('msgBody');
+  b.textContent = '';
+  builder(b);
+}
+function hideMsg() { $('msgCard').classList.add('hidden'); }
+
+function line(text) {
+  const p = document.createElement('p');
+  p.textContent = text;
+  return p;
+}
+function mono(text) {
+  const d = document.createElement('div');
+  d.className = 'hash';
+  d.textContent = text;
+  return d;
+}
+function button(label, cls, onClick) {
+  const b = document.createElement('button');
+  b.textContent = label;
+  if (cls) b.className = cls;
+  b.addEventListener('click', onClick);
+  return b;
+}
+
+function showDoneCard(st) {
+  showMsg('✅ Архив полностью принят', (b) => {
+    b.append(line('Файл: ' + st.originalName + ' · ' + fmtBytes(st.size)));
+    b.append(line('Чанков: ' + st.totalChunks + ' — каждый проверен по SHA-256, сборка повторно сверила все части.'));
+    b.append(line('SHA-256 итогового файла:'));
+    b.append(mono(st.sha256 || '—'));
+    b.append(line('Сравните с локальным хешем вашего архива (sha256sum) — совпадение означает, что до меня дошло ровно 100% данных.'));
+    b.append(line('Теперь напишите мне — я развёрну архив в ветке репозитория.'));
+    const row = document.createElement('div');
+    row.className = 'row';
+    row.append(button('Новая загрузка', '', clearAll));
+    b.append(row);
+  });
+}
+
+function showErrorCard(msg) {
+  showMsg('⚠ Ошибка загрузки', (b) => {
+    b.append(line(msg));
+    b.append(line('Данные частей сохранены — можно повторить без повторной отправки уже принятых чанков.'));
+    const row = document.createElement('div');
+    row.className = 'row';
+    row.append(button('Повторить', 'primary', () => {
+      if (session && session.phase === 'uploading') pendingResume = session;
+      hideMsg();
+      if (file) setFile(file);
+      else log('Выберите файл, чтобы продолжить');
+    }));
+    row.append(button('Сбросить', 'danger', resetActive));
+    b.append(row);
+  });
+}
+
+function showResumeCard(st) {
+  showMsg('Незавершённая загрузка найдена', (b) => {
+    b.append(line('Файл: ' + st.originalName + ' · ' + fmtBytes(st.size)));
+    b.append(line('Принято чанков: ' + st.receivedCount + ' из ' + st.totalChunks + ' (' + fmtBytes(st.bytesReceived) + ')'));
+    b.append(line('Выберите тот же файл в поле выше и нажмите «Продолжить загрузку» — уже принятые чанки не загружаются заново.'));
+    const row = document.createElement('div');
+    row.className = 'row';
+    row.append(button('Забыть сессию и начать заново', 'danger', resetActive));
+    b.append(row);
+  });
+}
+
+// --------------------------------------------------------------- upload ---
+
+function resetSetsFromSession() {
+  done = new Set();
+  doneBytes = 0;
+  for (let i = 0; i < session.totalChunks; i++) {
+    if (session.received[i]) { done.add(i); doneBytes += chunkLen(i); }
+  }
+  inflight = new Set();
+  cursor = 0;
+  lastSampleT = 0;
+  lastSampleB = doneBytes;
+  speedEma = 0;
+  drawSoon();
+  updateUI();
+}
+
+function claimNext() {
+  if (!session) return null;
+  const total = session.totalChunks;
+  while (cursor < total && (done.has(cursor) || inflight.has(cursor))) cursor++;
+  if (cursor >= total) return null;
+  const i = cursor;
+  inflight.add(i);
+  cursor++;
+  return i;
+}
+
+async function uploadChunk(myEpoch, idx) {
+  const start = idx * session.chunkSize;
+  const end = Math.min(session.size, start + session.chunkSize);
+  const buf = await file.slice(start, end).arrayBuffer();
+  const hex = await sha256Hex(buf);
+  let attempt = 0;
+  for (;;) {
+    if (myEpoch !== epoch || paused) throw new PauseSignal();
+    attempt++;
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 180000);
+    try {
+      const r = await fetch('/api/session/' + session.id + '/chunk/' + idx, {
+        method: 'POST',
+        body: buf,
+        headers: { 'x-chunk-sha256': hex, 'content-type': 'application/octet-stream' },
+        signal: ctl.signal,
+      });
+      clearTimeout(timer);
+      const text = await r.text();
+      if (r.ok) return;
+      if (r.status === 413) throw new TooBig();
+      if (r.status === 400 && text.includes('sha256') && attempt < 3) {
+        log('чанк ' + idx + ': расхождение хеша, пробую ещё раз (' + attempt + ')', 'warn');
+      } else if (r.status >= 500 || r.status === 429 || r.status === 408) {
+        log('чанк ' + idx + ': HTTP ' + r.status + ', повтор ' + attempt, 'warn');
+      } else {
+        throw new FatalChunk('чанк ' + idx + ': HTTP ' + r.status + ' ' + text.slice(0, 200));
+      }
+    } catch (e) {
+      clearTimeout(timer);
+      if (e instanceof TooBig || e instanceof PauseSignal || e instanceof FatalChunk) throw e;
+      // сетевые ошибки и таймауты — повторяем; прочее — фатально
+      if (e.name !== 'AbortError' && !(e instanceof TypeError)) throw e;
+      log('чанк ' + idx + ': сбой сети/таймаут, повтор ' + attempt, 'warn');
+    }
+    if (attempt >= 8) throw new Error('чанк ' + idx + ': не удалось загрузить после ' + attempt + ' попыток');
+    const delay = Math.min(15000, 400 * Math.pow(2, attempt)) * (0.7 + Math.random() * 0.6);
+    await sleep(delay);
+  }
+}
+
+async function workerLoop(myEpoch, wid) {
+  while (running && !paused && myEpoch === epoch) {
+    const idx = claimNext();
+    if (idx == null) break;
+    setDot(wid, 'busy');
+    try {
+      await uploadChunk(myEpoch, idx);
+      if (myEpoch !== epoch) return;
+      done.add(idx);
+      doneBytes += chunkLen(idx);
+      if (done.size % 25 === 0 || done.size === session.totalChunks) {
+        log('чанков готово: ' + done.size + '/' + session.totalChunks);
+      }
+    } catch (e) {
+      if (e instanceof PauseSignal || myEpoch !== epoch) return;
+      if (e instanceof TooBig) { handleTooBig(myEpoch); return; }
+      fatal(e.message || String(e));
+      return;
+    } finally {
+      inflight.delete(idx);
+      setDot(wid, '');
+      updateUI();
+      drawSoon();
+    }
+  }
+  if (myEpoch === epoch && running && !paused && session && done.size === session.totalChunks) {
+    maybeFinish();
+  }
+}
+
+function startWorkers() {
+  running = true;
+  paused = false;
+  const myEpoch = epoch;
+  const n = Number($('streams').value);
+  renderDots(n);
+  lastSampleT = 0;
+  lastSampleB = doneBytes;
+  for (let i = 0; i < n; i++) workerLoop(myEpoch, i);
+}
+
+async function start() {
+  if (!file) { log('Сначала выберите файл', 'err'); return; }
+  hideMsg();
+  completionStarted = false;
+  if (pendingResume) {
+    session = pendingResume;
+    pendingResume = null;
+    log('Возобновляем сессию ' + session.id);
+  } else {
+    if (file.size > 9000000000) { fatal('Файл больше лимита 9 ГБ'); return; }
+    const cs = Number($('chunkSize').value) * 1024 * 1024;
+    log('Создаю сессию…');
+    try {
+      session = await api('/api/session', {
+        method: 'POST',
+        body: { name: file.name, size: file.size, chunkSize: cs },
+      });
+    } catch (e) { fatal('Не удалось создать сессию: ' + e.message); return; }
+    log('Сессия ' + session.id.slice(0, 8) + ': ' + session.totalChunks + ' чанков по ' + fmtBytes(session.chunkSize));
+  }
+  localStorage.setItem('up.session', JSON.stringify({ id: session.id }));
+  $('btnStart').disabled = true;
+  resetSetsFromSession();
+  setPhase('uploading');
+  log('Потоков: ' + $('streams').value + ' · размер файла: ' + fmtBytes(session.size));
+  startWorkers();
+}
+
+async function handleTooBig(myEpoch) {
+  if (downscaling || myEpoch !== epoch) return;
+  downscaling = true;
+  running = false;
+  epoch++;
+  const newCs = Math.floor(session.chunkSize / 2);
+  if (newCs < 256 * 1024) {
+    downscaling = false;
+    fatal('Прокси отклоняет даже минимальные чанки — загрузка невозможна');
+    return;
+  }
+  log('Сервер/прокси вернул 413. Пересоздаю сессию с чанком ' + fmtBytes(newCs) + '…', 'warn');
+  try { await api('/api/session/' + session.id, { method: 'DELETE' }); } catch {}
+  localStorage.removeItem('up.session');
+  try {
+    session = await api('/api/session', {
+      method: 'POST',
+      body: { name: file.name, size: file.size, chunkSize: newCs },
+    });
+  } catch (e) {
+    downscaling = false;
+    fatal('Не удалось пересоздать сессию: ' + e.message);
+    return;
+  }
+  localStorage.setItem('up.session', JSON.stringify({ id: session.id }));
+  resetSetsFromSession();
+  completionStarted = false;
+  downscaling = false;
+  paused = false;
+  setPhase('uploading');
+  log('Новая сессия: ' + session.totalChunks + ' чанков по ' + fmtBytes(session.chunkSize));
+  startWorkers();
+}
+
+function fatal(msg) {
+  running = false;
+  epoch++;
+  setPhase('error');
+  showErrorCard(msg);
+  log('Ошибка: ' + msg, 'err');
+}
+
+async function maybeFinish() {
+  if (completionStarted || !session) return;
+  completionStarted = true;
+  running = false;
+  setPhase('assembling');
+  log('Все ' + session.totalChunks + ' чанков приняты. Запускаю сборку и финальную проверку…');
+  try {
+    await api('/api/session/' + session.id + '/complete', { method: 'POST' });
+  } catch (e) {
+    fatal('Не удалось запустить сборку: ' + e.message);
+    return;
+  }
+  pollAssembly();
+}
+
+function pollAssembly() {
+  clearInterval(pollTimer);
+  pollTimer = setInterval(async () => {
+    let st;
+    try { st = await api('/api/session/' + session.id); }
+    catch (e) { clearInterval(pollTimer); fatal('Статус недоступен: ' + e.message); return; }
+    session = st;
+    if (st.phase === 'assembling') {
+      updateUI();
+    } else if (st.phase === 'done') {
+      clearInterval(pollTimer);
+      setPhase('done');
+      $('fill').style.width = '100%';
+      log('Готово! SHA-256: ' + st.sha256);
+      showDoneCard(st);
+    } else if (st.phase === 'error') {
+      clearInterval(pollTimer);
+      fatal('Сборка не удалась: ' + (st.error || 'неизвестно'));
+    }
+  }, 1500);
+}
+
+// ---------------------------------------------------------- reset/resume --
+
+async function resetActive() {
+  running = false;
+  epoch++;
+  clearInterval(pollTimer);
+  if (session) {
+    try { await api('/api/session/' + session.id, { method: 'DELETE' }); }
+    catch (e) { log('Не удалось удалить сессию: ' + e.message, 'warn'); }
+  }
+  clearUiState();
+  log('Сессия удалена');
+}
+
+function clearUiState() {
+  localStorage.removeItem('up.session');
+  session = null;
+  pendingResume = null;
+  completionStarted = false;
+  paused = false;
+  file = null;
+  $('file').value = '';
+  $('fileInfo').textContent = '';
+  $('btnStart').disabled = true;
+  $('btnStart').textContent = 'Начать загрузку';
+  done = new Set(); inflight = new Set();
+  doneBytes = 0; cursor = 0;
+  setPhase('idle');
+  hideMsg();
+  $('pct').textContent = '0%';
+  $('fill').style.width = '0%';
+  $('fill').classList.remove('done');
+  renderDots(0);
+  drawSoon();
+}
+
+function clearAll() { clearUiState(); }
+
+// ------------------------------------------------------------ init/resume --
+
+async function initResume() {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem('up.session') || 'null'); } catch {}
+  if (saved && saved.id) {
+    try {
+      const st = await api('/api/session/' + saved.id);
+      applyRemote(st);
+      return;
+    } catch {
+      localStorage.removeItem('up.session');
+    }
+  }
+  try {
+    const list = await api('/api/sessions');
+    if (Array.isArray(list) && list.length) {
+      const pick = list.find((s) => s.phase === 'assembling') ||
+                   list.find((s) => s.phase === 'uploading') ||
+                   list.find((s) => s.phase === 'error') ||
+                   list[0];
+      applyRemote(pick);
+    }
+  } catch { /* fresh start */ }
+}
+
+function applyRemote(st) {
+  session = st;
+  if (st.phase === 'uploading') {
+    pendingResume = st;
+    setPhase('idle');
+    resetSetsFromSession();
+    showResumeCard(st);
+    log('Найдена незавершённая сессия: ' + st.originalName + ' (' + st.receivedCount + '/' + st.totalChunks + ' чанков)');
+  } else if (st.phase === 'assembling') {
+    setPhase('assembling');
+    log('Сессия в процессе сборки…');
+    pollAssembly();
+  } else if (st.phase === 'done') {
+    setPhase('done');
+    showDoneCard(st);
+    log('Архив уже собран: ' + st.sha256);
+  } else if (st.phase === 'error') {
+    setPhase('error');
+    showErrorCard(st.error || 'Неизвестная ошибка прошлой сессии');
+  }
+}
+
+$('btnStart').addEventListener('click', () => { start(); });
+$('btnPause').addEventListener('click', () => {
+  if (phase !== 'uploading') return;
+  if (!paused) {
+    paused = true;
+    running = false;
+    log('Пауза (текущие чанки доедут)');
+    $('btnPause').textContent = 'Продолжить';
+  } else {
+    paused = false;
+    $('btnPause').textContent = 'Пауза';
+    log('Продолжаю');
+    startWorkers();
+  }
+});
+$('btnReset').addEventListener('click', () => {
+  if (confirm('Прервать и удалить сессию на сервере?')) resetActive();
+});
+
+window.addEventListener('DOMContentLoaded', () => {
+  drawGrid();
+  setInterval(sampleSpeed, 500);
+  setInterval(updateUI, 1000);
+  initResume();
+});
+</script>
+</body>
+</html>
