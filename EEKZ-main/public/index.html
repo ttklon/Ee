@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b1020">
+  <title>EEKZ · Передача большого архива</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div class="ambient ambient-one" aria-hidden="true"></div>
+  <div class="ambient ambient-two" aria-hidden="true"></div>
+  <main class="shell">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="EEKZ Transfer">
+        <span class="brand-mark"><span></span><span></span><span></span></span>
+        <span>EEKZ<span class="brand-light"> / TRANSFER</span></span>
+      </a>
+      <div class="server-state" id="serverState" role="status">
+        <span class="status-dot"></span>
+        <span id="serverStateText">Проверяем сервер…</span>
+      </div>
+    </header>
+
+    <section class="hero">
+      <div class="eyebrow"><span class="eyebrow-line"></span> Большие файлы без нервов</div>
+      <h1>Доставим архив<br><span>целиком.</span></h1>
+      <p class="hero-copy">Загружайте крупные файлы параллельными частями. Каждая часть проверяется по SHA‑256, прогресс сохраняется — после обрыва можно продолжить.</p>
+    </section>
+
+    <section class="transfer-card" aria-label="Загрузка архива">
+      <div class="card-topline">
+        <div>
+          <p class="section-kicker">НОВАЯ ПЕРЕДАЧА</p>
+          <h2>Выберите архив</h2>
+        </div>
+        <div class="capacity-chip"><span class="capacity-icon">◈</span><span id="capacityText">Свободное место проверяется</span></div>
+      </div>
+
+      <label class="drop-zone" id="dropZone" for="fileInput">
+        <input id="fileInput" type="file" aria-label="Выберите файл для загрузки">
+        <span class="upload-glyph" aria-hidden="true">
+          <svg viewBox="0 0 48 48" fill="none">
+            <path d="M24 31V8m0 0-8 8m8-8 8 8" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M10 27v10a3 3 0 0 0 3 3h22a3 3 0 0 0 3-3V27" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+          </svg>
+        </span>
+        <span class="drop-title" id="dropTitle">Перетащите файл сюда</span>
+        <span class="drop-subtitle">или <span class="browse-link">выберите на устройстве</span></span>
+        <span class="file-selected" id="fileSelected" hidden></span>
+      </label>
+
+      <div class="settings-row">
+        <label class="select-wrap">
+          <span>Размер части</span>
+          <select id="chunkSize">
+            <option value="4194304" selected>4 МБ · надёжнее через прокси</option>
+            <option value="8388608">8 МБ · сбалансировано</option>
+            <option value="16777216">16 МБ · меньше запросов</option>
+            <option value="33554432">32 МБ · максимум</option>
+          </select>
+        </label>
+        <label class="select-wrap concurrency-wrap">
+          <span>Параллельные потоки</span>
+          <select id="parallelism">
+            <option value="2">2 потока</option>
+            <option value="4">4 потока</option>
+            <option value="6" selected>6 потоков</option>
+            <option value="8">8 потоков</option>
+          </select>
+        </label>
+      </div>
+
+      <label class="extract-option">
+        <input id="autoExtract" type="checkbox" checked>
+        <span class="custom-check" aria-hidden="true"></span>
+        <span class="extract-copy"><strong>Распаковать после загрузки</strong><small>ZIP и TAR‑архивы — в <code>data/extracted/</code>. Исходник останется; нужно место и для распакованных данных.</small></span>
+      </label>
+
+      <div class="action-row">
+        <button class="primary-button" id="startButton" type="button" disabled>
+          <span id="startButtonText">Начать загрузку</span>
+          <span class="button-arrow" aria-hidden="true">↗</span>
+        </button>
+        <button class="secondary-button" id="pauseButton" type="button" hidden>Пауза</button>
+        <button class="secondary-button" id="restartButton" type="button" hidden>Сбросить сессию</button>
+      </div>
+
+      <div class="resume-note" id="resumeNote" hidden>
+        <span class="resume-icon" aria-hidden="true">↻</span>
+        <span id="resumeText">Найдена незавершённая передача — продолжим с сохранённого места.</span>
+      </div>
+
+      <section class="progress-panel" id="progressPanel" hidden aria-live="polite">
+        <div class="progress-head">
+          <div>
+            <div class="progress-label" id="progressLabel">Подготовка передачи</div>
+            <div class="progress-detail" id="progressDetail">Проверяем выбранный файл…</div>
+          </div>
+          <div class="progress-percent" id="progressPercent">0%</div>
+        </div>
+        <div class="progress-track" role="progressbar" aria-label="Прогресс загрузки" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progressBar">
+          <div class="progress-fill" id="progressFill"></div>
+          <div class="progress-glow" id="progressGlow"></div>
+        </div>
+        <div class="progress-stats">
+          <span id="bytesStat">0 Б из 0 Б</span>
+          <span id="speedStat">—</span>
+          <span id="chunksStat">0 / 0 частей</span>
+        </div>
+        <div class="transfer-result" id="transferResult" hidden></div>
+      </section>
+    </section>
+
+    <section class="trust-row" aria-label="Особенности загрузки">
+      <div class="trust-item"><span class="trust-mark">✓</span><span>SHA‑256 для каждой части</span></div>
+      <div class="trust-item"><span class="trust-mark">↻</span><span>Возобновление после перезагрузки</span></div>
+      <div class="trust-item"><span class="trust-mark">⇄</span><span>Параллельная передача</span></div>
+    </section>
+
+    <footer class="footer">
+      <span>Передача идёт напрямую в рабочую папку сервера.</span>
+      <span class="footer-right">Локальные данные не добавляются в Git</span>
+    </footer>
+  </main>
+</body>
+</html>

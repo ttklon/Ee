@@ -1,5 +1,10 @@
-# Uploaded archive payload — never commit (8 GB)
+# Upload staging (transient)
 .upload/
 
-# Extracted payload — decide later what of it belongs in git
-payload/
+# EEKZ transfer archive: 88 part files removed after verified extraction;
+# README + manifest.json stay tracked as provenance.
+/EEKZ-main/archive-parts/*.part*
+
+# Exam-prep knowledge base (12 GB, 11816 files) — stays local per the
+# repo convention: large data is not committed unless explicitly selected.
+/EKZ-arena-025be5bd-ekz/

@@ -1,0 +1,13 @@
+{
+  "name": "eekz-chunk-transfer",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Resumable, checksummed large-file upload server for the EEKZ workspace",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

@@ -1,0 +1,10 @@
+# Large uploads, raw sources, and intermediate working data stay local by default.
+# Explicitly selected deliverables can be force-added by path when requested.
+/data/
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Local environment files
+.env
