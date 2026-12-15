@@ -115,6 +115,8 @@ def main():
     args = [a for a in sys.argv[1:]]
     template = str(DEFAULT_TEMPLATE)
     order_file = None
+    title = 'Административная деятельность полиции'
+    subtitle = 'Краткие ответы на вопросы 1–149'
     if '--template' in args:
         i = args.index('--template')
         template = args[i + 1]
@@ -122,6 +124,14 @@ def main():
     if '--order' in args:
         i = args.index('--order')
         order_file = args[i + 1]
+        del args[i:i + 2]
+    if '--title' in args:
+        i = args.index('--title')
+        title = args[i + 1]
+        del args[i:i + 2]
+    if '--subtitle' in args:
+        i = args.index('--subtitle')
+        subtitle = args[i + 1]
         del args[i:i + 2]
     if len(args) != 2:
         sys.exit(__doc__)
@@ -144,8 +154,8 @@ def main():
     clear_body(doc)
 
     # Title block
-    p = doc.add_paragraph('Административная деятельность полиции', style='Title')
-    p = doc.add_paragraph('Краткие ответы на вопросы 1–149')
+    p = doc.add_paragraph(title, style='Title')
+    p = doc.add_paragraph(subtitle)
     p.alignment = WD_ALIGN_PARAGRAPH.CENTER
     p = doc.add_paragraph('Порядок изучения вразноброс · полнота ответов — по нормативным правовым актам и учебникам репозитория')
     p.alignment = WD_ALIGN_PARAGRAPH.CENTER
