@@ -40,17 +40,24 @@ def paragraphs():
         name = os.path.basename(path)
         if name.startswith('index'):
             continue
-        if re.match(r'(Тема|тема|Презентация)', name):
+        if re.search(r'(Учебник|пособие|Пособие|Метод|МР|Тактические|контекстный|Ускоренная)', name, re.I):
             prio = 0
-        elif re.search(r'(Учебник|пособие|Пособие|Метод|МР|инструктажи|Тактические)', name):
+        elif re.match(r'(Тема|тема|Презентация)', name):
             prio = 1
         else:
-            prio = 2
+            prio = 1
         raw = _clean(open(path, encoding='utf-8', errors='ignore').read())
         for block in re.split(r'\n\s*\n', raw):
             text = ' '.join(l.strip() for l in block.split('\n') if l.strip())
             text = re.sub(r'^[•\-\u2022\s]+', '', text).strip()
-            if len(text.split()) < 45 or not _ok(text):
+            if len(text.split()) < 50 or not _ok(text):
+                continue
+            if not text[:1].isupper():
+                continue
+            tail = text.rstrip()[-25:]
+            if '.' not in tail:
+                continue
+            if text.count(';') + text.count(' - ') > len(text.split()) / 8:
                 continue
             # рубим длинные блоки на части по 100 слов
             words = text.split()
@@ -61,12 +68,22 @@ def paragraphs():
     return out
 
 
+def stem(w):
+    return w[:6]
+
+
+def stems(text):
+    out = set()
+    for w in re.findall(r'[а-яёa-z]{5,}', text.lower()):
+        if w not in STOP:
+            out.add(stem(w))
+    return out
+
+
 def keywords(*texts):
     kw = set()
     for t in texts:
-        for w in re.findall(r'[а-яёa-z]{5,}', t.lower()):
-            if w not in STOP:
-                kw.add(w)
+        kw |= stems(t)
     return kw
 
 
@@ -82,10 +99,10 @@ class Picker:
             key = p[:60]
             if key in self.used:
                 continue
-            words = set(re.findall(r'[а-яёa-z]{5,}', p.lower()))
+            words = stems(p)
             score = len(words & kw)
             if score >= min_score:
-                scored.append((-score + prio * 0.6, prio, p, key))
+                scored.append((-score + prio * 1.5, prio, p, key))
         scored.sort()
         out = []
         total = 0
@@ -96,3 +113,43 @@ class Picker:
             self.used.add(key)
             total += len(p.split())
         return out
+
+
+class WindowPicker:
+    """Непрерывные окна по ~450 слов: читаются как связный текст."""
+
+    def __init__(self):
+        paras = paragraphs()
+        self.windows = []
+        i = 0
+        while i < len(paras):
+            words, j, buf = 0, i, []
+            while j < len(paras) and words < 450:
+                buf.append(paras[j][1])
+                words += len(paras[j][1].split())
+                j += 1
+            if words >= 300:
+                self.windows.append(' '.join(buf))
+            i = j
+        self.used = set()
+
+    def pick(self, anchors, kw, min_score=6):
+        best = None
+        for w in self.windows:
+            low = w.lower()
+            hits = sum(1 for a in anchors if a in low)
+            if hits < max(1, len(anchors) // 2):
+                continue
+            score = len(stems(w) & kw)
+            if score < min_score:
+                continue
+            key = w[:60]
+            if key in self.used:
+                continue
+            cand = (score, hits, w, key)
+            if best is None or cand[:2] > best[:2]:
+                best = cand
+        if not best:
+            return None
+        self.used.add(best[3])
+        return best[2]

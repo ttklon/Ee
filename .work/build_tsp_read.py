@@ -16,6 +16,8 @@ TPL = 'Криминалистика краткий зачёт.docx'
 OUT = 'ТСП. Вопросы к зачёту — 52 ответа для чтения.docx'
 CAP = int(sys.argv[1]) if len(sys.argv) > 1 else 1500   # максимум слов на вопрос
 MIN = int(sys.argv[2]) if len(sys.argv) > 2 else 700     # минимум слов на вопрос
+TARGET_HI = int(sys.argv[3]) if len(sys.argv) > 3 else 1000   # цель для вопросов 31–52
+FILL = len(sys.argv) > 4 and sys.argv[4] == 'fill'            # добор из PDF (по умолчанию выкл.)
 
 # ---------------------------------------------------------------- источники
 MAP = {
@@ -77,6 +79,22 @@ for block in re.split(r'\n(?=\d+\|)', open('.work/tsp_new_answers.txt', encoding
     lines = [l.rstrip() for l in block.strip().split('\n') if l.strip()]
     num = int(lines[0].split('|')[0])
     new[num] = [l.strip() for l in lines[1:]]
+
+
+PROSE3 = {}
+for _blk in re.split(r'\n(?=\d+\|)', open('.work/tsp_prose3.txt', encoding='utf-8').read().strip()):
+    _lines = [l.rstrip() for l in _blk.strip().split('\n') if l.strip()]
+    PROSE3[int(_lines[0].split('|')[0])] = [l.strip() for l in _lines[1:]]
+
+PROSE2 = {}
+for _blk in re.split(r'\n(?=\d+\|)', open('.work/tsp_prose2.txt', encoding='utf-8').read().strip()):
+    _lines = [l.rstrip() for l in _blk.strip().split('\n') if l.strip()]
+    PROSE2[int(_lines[0].split('|')[0])] = [l.strip() for l in _lines[1:]]
+
+PROSE = {}
+for _blk in re.split(r'\n(?=\d+\|)', open('.work/tsp_prose.txt', encoding='utf-8').read().strip()):
+    _lines = [l.rstrip() for l in _blk.strip().split('\n') if l.strip()]
+    PROSE[int(_lines[0].split('|')[0])] = [l.strip() for l in _lines[1:]]
 
 
 def repo_blocks(ns):
@@ -153,7 +171,7 @@ def bullet(t):
 
 
 def para(t):
-    t = t.replace('**', '')
+    t = t.replace('**', '').replace('napalm', 'напалм').replace('Napalm', 'Напалм')
     _p('<w:pPr><w:widowControl/><w:spacing w:before="0" w:after="120" w:line="240" w:lineRule="auto"/>'
        '<w:ind w:left="0" w:firstLine="709"/><w:jc w:val="both"/></w:pPr>'
        f'<w:r><w:t xml:space="preserve">{escape(t)}</w:t></w:r>')
@@ -188,28 +206,49 @@ for num in range(1, 53):
     h1(f'Вопрос {num}. {QUESTIONS[num]}')
     lw = 0
     ld, bl = kons[num]
-    if ld:
-        lead(ld)
-        lw += wc(ld)
-    for b in bl:
-        bullet(b)
-        lw += wc(b)
+    if PROSE.get(num):
+        paras = PROSE[num]
+        lead(paras[0])
+        lw += wc(paras[0])
+        for t in paras[1:]:
+            if lw >= CAP:
+                break
+            para(t)
+            lw += wc(t)
+        for t in PROSE2.get(num, []):
+            if lw >= CAP:
+                break
+            para(t)
+            lw += wc(t)
+        bl = []
+    else:
+        if ld:
+            lead(ld)
+            lw += wc(ld)
+        for b in bl:
+            bullet(b)
+            lw += wc(b)
 
     lead_key = re.sub(r'\W+', '', ld.lower())[:70]
-    if new.get(num):
+    if PROSE.get(num):
+        pass
+    elif new.get(num):
         subhead('Содержание вопроса')
         for t in new[num]:
             if lw >= CAP:
                 break
-            if re.sub(r'\W+', '', t.lower())[:70] == lead_key:   # повтор лида
-                continue
+            import difflib
+            if difflib.SequenceMatcher(None, re.sub(r'\W+', '', t.lower())[:160],
+                                       re.sub(r'\W+', '', (ld or '').lower())[:160]).ratio() > 0.7:
+                continue   # повтор лида
             para(t)
             lw += wc(t)
     else:
         blocks = repo_blocks(MAP[num])
+        cap = CAP if PROSE.get(num) else 100000
         started = False
         for kind, t in blocks:
-            if lw >= CAP:
+            if lw >= cap:
                 break
             if kind == 'h':
                 subhead(t)
@@ -219,13 +258,21 @@ for num in range(1, 53):
             else:
                 para(t)
                 lw += wc(t)
-    if lw < MIN:
-        kw = keywords(QUESTIONS[num], ld, ' '.join(bl), ' '.join(new.get(num, [])))
-        picked = PICKER.pick(kw, CAP, MIN + 150 - lw)
+    for t in PROSE3.get(num, []):
+        if lw >= CAP:
+            break
+        para(t)
+        lw += wc(t)
+
+    goal = TARGET_HI if PROSE.get(num) else MIN + 150
+    if FILL and lw < goal:
+        kw = keywords(QUESTIONS[num], ld, ' '.join(bl), ' '.join(new.get(num, [])),
+                      ' '.join(PROSE.get(num, [])))
+        picked = PICKER.pick(kw, CAP, goal - lw, min_score=4)
         if picked:
-            subhead('По материалам кафедры')
+            subhead('Дополнительно по материалам кафедры')
         for t in picked:
-            if lw >= MIN + 150:
+            if lw >= goal:
                 break
             para(t)
             lw += wc(t)
