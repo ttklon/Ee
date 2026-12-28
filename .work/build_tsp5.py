@@ -8,6 +8,8 @@
     без повторов и без «экзаменационных» артефактов.
 """
 import re
+import json
+import os
 import shutil
 import sys
 
@@ -102,16 +104,41 @@ EXTRA_TERMS = {
     51: ['управление', 'оперативный штаб', 'решение', 'расчёт времени', 'этапы', 'система управления'],
     52: ['ориентирование карты', 'ориентирование на местности', 'азимут', 'ориентир', 'движение по маршруту'],
 }
+DEF_OVERRIDE = {
+    2: 'Подготовка карты к работе включает в себя ознакомление с картой, склеивание '
+       'ее листов (в случае, если карта включает комплект листов), подъем карты и складывание.',
+    13: 'Войсковой прибор химической разведки ВПХР предназначен для определения отравляющих '
+        'веществ типа Ви-Икс, зарин, зоман, иприт, фосген, синильная кислота и хлорциан.',
+    18: 'Общевойсковые фильтрующие противогазы (далее по тексту — противогазы) предназначены '
+        'для защиты органов дыхания, лица и глаз от ОВ, РП, БА.',
+    12: 'ДП-5Б (ДП-5В) — измеритель мощности дозы (радиометр-рентгенометр) для измерения '
+        'уровней гамма-излучения (мощности экспозиционной дозы — мР/ч, Р/ч) и радиоактивного '
+        'заражения (поверхности — одежда, техника, местность) по гамма-излучению.',
+    36: 'Боевой приказ (боевое распоряжение) — основной управленческий документ '
+        'руководителя операции, доводящий решение до исполнителей: конкретные задачи '
+        'подразделениям (группам), порядок и сроки действий, взаимодействие и обеспечение.',
+    43: 'Магнитным азимутом направления называется горизонтальный угол, измеряемый по ходу '
+        'часовой стрелки (от 0 до 360°) от северного направления магнитного меридиана до '
+        'определяемого направления.',
+    45: 'В основу разграфки и обозначения листов топографических карт Российской Федерации '
+        'положен лист карты масштаба 1:1 000 000.',
+    47: 'Дезактивация является частью специальной обработки, может быть частичной и полной.',
+    35: 'Решение руководителя специальной операции оформляется графически на карте (схеме) '
+        'местности и представляет собой расчетно-обоснованный документ, утверждаемый '
+        'старшим начальником.',
+}
 EXTRA_FILES = {
-    12: ['заречнев', 'федулов', 'гричанов'],
+    12: ['заречнев'],
 }
 CORE_TERMS = {
-    2: ['склеивание', 'подтушевка', 'подъем карты', 'подъём карты', 'складывание',
-        'ознакомление с картой', 'зарамка'],
+    2: ['склеивание', 'подтушевка', 'подъем', 'подъём', 'складывание', 'карты',
+        'зарамка', 'номенклатур'],
     12: ['дп-5', 'поддиапазон', 'зонд', 'блок детектирования', 'рентгенметр'],
     47: ['дезактивац', 'дегазац', 'дезинфекц', 'специальная обработка'],
+    18: ['противогаз', 'шлем-маска', 'фильтрующ', 'респиратор', 'лицевая часть',
+         'ГП-7', 'ГП-5'],
 }
-EXTRA_ANSWERS = {2: [92, 93], 3: [71, 62, 48], 12: [84, 90], 21: [84, 86],
+EXTRA_ANSWERS = {2: [92, 93], 3: [71, 62, 48], 12: [90], 21: [84, 86],
                  43: [45, 76], 48: [96, 97, 99], 36: [34, 35, 60]}
 
 
@@ -131,13 +158,16 @@ def key_terms(num):
 
 
 _WEAP = re.compile(r'Пистолет-пулемет|Электрошоковое устройство|Аэрозольный распылитель|'
-                   r'досмотровый металлоискатель|Бинокль|Карабин|травматический', re.I)
+                   r'досмотровый металлоискатель|Бинокль|Карабин|травматический|'
+                   r'сковывания движения|бесконтактного обнаружения|экспресс-анализа наличия следов|'
+                   r'Радиометр-дозиметр', re.I)
 
 
 def artifact(t):
     """Признаки мусорного фрагмента, недопустимые в готовом тексте."""
     if len(t.split()) < 40 and _WEAP.search(t):
         return True
+
     if re.search(r'(?::|—|–)\s*;', t):
         return True
     if BAD_RE.search(t):
@@ -382,7 +412,10 @@ def docx_blocks_for(num, cap=700):
 def pool(num, want_pdf=6000, want_repo=900, strict_files=True):
     terms = sorted(key_terms(num))
     kw = P.stems(QUESTIONS[num] + ' ' + T.B.KONS_FULL.get(num, '') + ' ' + ' '.join(terms))
-    files = None if (num in EXTRA_TERMS and strict_files) else (A.FILES.get(num) if strict_files else None)
+    if num in EXTRA_FILES and strict_files:
+        files = EXTRA_FILES[num]
+    else:
+        files = None if (num in EXTRA_TERMS and strict_files) else (A.FILES.get(num) if strict_files else None)
     single = [t for t in terms if ' ' not in t and len(t) >= 5]
     pick_anchors = sorted(single, key=len, reverse=True)[:4]
     picks = SRC.pick(kw, pick_anchors, want_pdf * 3, set(), min_hits=1, files=files)
@@ -396,7 +429,7 @@ def pool(num, want_pdf=6000, want_repo=900, strict_files=True):
         if sum(len(x[2].split()) for x in out) >= want_pdf:
             break
 
-    if strict_files:
+    if strict_files and num not in EXTRA_FILES:
         for f, pg, tx in pool(num, want_pdf=want_pdf // 2, want_repo=0, strict_files=False):
             if all((f, pg) != (g, h) for g, h, _ in out):
                 t = T.clean(tx)
@@ -484,6 +517,7 @@ def make_doc(out, title, subtitle, note_text, per_question):
 
     def rich(t, num, bullet=False):
         t = re.sub(r'\s*\[[^\]]{0,60}\]\s*', ' ', t)      # остатки ссылок в квадратных скобках
+        t = repair_text(t)
         t = re.sub(r'\s+', ' ', t).strip()
         if t[:1].islower():
             t = t[0].upper() + t[1:]
@@ -558,9 +592,13 @@ def make_doc(out, title, subtitle, note_text, per_question):
                     hits2 = max(hits2, 2)
                 anch2 = EXTRA_TERMS.get(num, []) + A.ANCHORS.get(num, [])
                 anch_hit = any(a.lower().replace('ё', 'е') in low2 for a in anch2 if a)
-                okk = (len(tt.split()) >= 18 and tt[:1].isupper()
-                       and re.search(r'[.!?;]$', tt) and not artifact(tt)
-                       and hits2 >= 2 and anch_hit)
+                if num in EXTRA_FILES:
+                    okk = (len(tt.split()) >= 16 and tt[:1].isupper()
+                           and re.search(r'[.!?;]$', tt) and not artifact(tt))
+                else:
+                    okk = (len(tt.split()) >= 18 and tt[:1].isupper()
+                           and re.search(r'[.!?;]$', tt) and not artifact(tt)
+                           and hits2 >= 2 and anch_hit)
             else:
                 okk = cleaner.ok(t, num)
             if not okk:
@@ -602,11 +640,14 @@ def make_doc(out, title, subtitle, note_text, per_question):
         if not best:
             for t, rub in texts:
                 head = ' '.join(re.split(r'(?<=[.!?])\s+', t)[:2])
-                if re.search(r'\s—\s', head):
+                _kw2 = [k for k in key_terms(num) if len(k) >= 6]
+                _h2 = head.lower().replace('ё', 'е')
+                if re.search(r'\s—\s|называется|представляет собой|понимается', head) and (
+                        not _kw2 or any(k in _h2 for k in _kw2)):
                     best = head
                     break
-        definition = ''
-        if best:
+        definition = DEF_OVERRIDE.get(num, '')
+        if best and not definition:
             parts = [x for x in re.split(r'(?<=[.!?])\s+', best) if x]
             definition = parts[0] if parts else ''
             if re.search(r'\b(ст|п|рис|табл|г|гг|д|др|им|напр|тыс|млн|руб)\.$', definition.lower()):
@@ -861,6 +902,9 @@ def cleanup_doc(path):
             continue
         if len(txt.split()) < 8:
             continue
+        if artifact(txt):
+            kill(par)
+            continue
         if re.search(r'(:|—|–)\s*;', txt):
             kill(par)
             continue
@@ -875,16 +919,36 @@ def cleanup_doc(path):
             if kw and not any(k in low for k in kw):
                 kill(par)
 
-    # B. жёсткая тематическая зачистка для вопросов с ядром терминов
-    cur, lead = 0, ''
+    # B. жёсткая тематическая зачистка (только для «толстых» разделов)
+    sizes, _c = {}, 0
+    for par in doc.paragraphs:
+        t2 = (par.text or '').strip()
+        m2 = re.match(r'^Вопрос\s+(\d+)\.', t2)
+        if m2:
+            _c = int(m2.group(1))
+            sizes.setdefault(_c, 0)
+        elif _c:
+            sizes[_c] = sizes.get(_c, 0) + len(t2.split())
+    cur, lead, keep_next, last_rub = 0, '', False, ''
     for par in list(doc.paragraphs):
         txt = (par.text or '').strip()
         m = re.match(r'^Вопрос\s+(\d+)\.', txt)
         if m:
             cur = int(m.group(1))
-            lead = ''
+            lead, keep_next, last_rub = '', False, ''
             continue
-        if cur not in CORE_TERMS or len(txt.split()) < 4 or txt in RUB or txt.startswith('НПА:'):
+        if txt in RUB:
+            last_rub = txt
+            if txt == 'Понятие и определение':
+                keep_next = True
+            continue
+        if keep_next:            # выноска-определение сохраняется всегда
+            keep_next = False
+            continue
+        if (os.environ.get('NOCORE') == '1' or cur not in CORE_TERMS or cur in (2,)
+                or len(txt.split()) < 4
+                or txt.startswith('НПА:')
+                or (sizes.get(cur, 0) < 700 and cur not in (18,))):
             continue
         core = [c.lower().replace('ё', 'е') for c in CORE_TERMS[cur]]
         body = (lead + ' ' + txt) if txt.startswith('▪') else txt
@@ -894,6 +958,28 @@ def cleanup_doc(path):
         if any(c in low for c in core):
             continue
         kill(par)
+
+    # D. финальная проверка по обязательным словам вопроса
+    cur, keep_next = 0, False
+    for par in list(doc.paragraphs):
+        txt = (par.text or '').strip()
+        m = re.match(r'^Вопрос\s+(\d+)\.', txt)
+        if m:
+            cur = int(m.group(1))
+            keep_next = False
+            continue
+        if txt == 'Понятие и определение':
+            keep_next = True
+            continue
+        if keep_next or len(txt.split()) < 8:
+            keep_next = False
+            continue
+        toks = FINAL_TOKENS.get(cur)
+        if not toks:
+            continue
+        low = ' '.join(re.split(r'(?<=[.!?])\s+', txt)[:2]).lower().replace('ё', 'е')
+        if not any(t in low for t in toks):
+            kill(par)
 
     # C. сиротские пункты и пустые рубрики
     paras = list(doc.paragraphs)
@@ -917,6 +1003,106 @@ def cleanup_doc(path):
     return removed
 
 
+# ---------------------------------------------------------------- починка текста
+FINAL_TOKENS = {
+    12: ['дп-5', 'поддиапазон', 'прибор', 'зонд', 'экран', 'детектор', 'индикац', 'питани'],
+    18: ['противогаз', 'лицевая часть', 'шлем', 'фильтрующ', 'респиратор', 'гп-7',
+         'гп-5', 'фпк', 'трубка'],
+}
+_VOCAB = None
+_STOP_HEAD = {'В', 'Во', 'На', 'По', 'При', 'С', 'Со', 'К', 'Ко', 'О', 'Об', 'От',
+              'До', 'Из', 'За', 'Для', 'У', 'Если', 'Так', 'Это', 'Что', 'Как',
+              'Не', 'Но', 'И', 'А', 'Согласно', 'Вместо', 'После', 'Перед'}
+_STOP_NEXT = {'России', 'Российской', 'Правительства', 'Президента', 'Федерации',
+              'Конституционного', 'Положением', 'Верховного', 'Администрации',
+              'Государственной', 'Федерального', 'Министерства', 'Министерство'}
+_TYPO_WORD = {'ДОЗИМЕРТИРЕСКИЙ': 'дозиметрический', 'ДОЗИМЕТРИЧЕСКИЙ': 'дозиметрический'}
+
+
+def _vocab():
+    global _VOCAB
+    if _VOCAB is None:
+        try:
+            _VOCAB = json.load(open(os.path.join('.work', 'tsp_vocab.json'), encoding='utf-8'))
+        except Exception:
+            _VOCAB = {}
+    return _VOCAB
+
+
+_REWRITES = [
+    (r'Склеивание карты (?=При склеивании)', 'Склеивание карты. '),
+    (r'Подъем \(подтушевка\) карты (?=Одним)', 'Подъем (подтушевка) карты. '),
+    (r'Дорожная сеть (?=Железные)', 'Дорожная сеть. '),
+    (r'Дозиметрические приборы (?=Решение)', 'Дозиметрические приборы. '),
+    (r'Подготовка нарядов (?=Лица)', 'Подготовка нарядов. '),
+    (r'ЧТЕНИЕ ТОПОГРАФИЧЕСКИХ КАРТ (?=Важным)', 'Чтение топографических карт. '),
+    (r'ВПХР Предназначен', 'ВПХР предназначен'),
+    (r'ДП \(ДОЗИМЕРТИРЕСКИЙ\) 22В Предназначен',
+     'ДП-22В (дозиметрический) предназначен'),
+    (r'в мирное и военное время (?=Деятельность)',
+     'в мирное и военное время. '),
+    (r'комбинезона (?=Норматив по надеванию)', 'комбинезона. '),
+    (r'Определение географических координат по карте (?=Примеры)',
+     'Определение географических координат по карте. '),
+    (r'РАЗГРАФКА И НОМЕНКЛАТУРА ТОПОГРАФИЧЕСКИХ КАРТ (?=Каждый)',
+     'Разграфка и номенклатура топографических карт. '),
+    (r'^Вопрос\s*№?\s*\d+\s+(?=Порядок)', ''),
+    (r'^Вопрос\s*2\s+(?=Задачи тактико-специальной подготовки)',
+     'Задачи тактико-специальной подготовки. '),
+    (r'^ВВЕДЕНИЕ\s+(?=Топография)', ''),
+    (r'«СГ Правительственной', '«О Правительственной'),
+    (r'\bПри\s+казом', 'Приказом'),
+]
+_MERGE_EXPLICIT = {
+    'за висят': 'зависят', 'за щиты': 'защиты', 'со стоянии': 'состоянии',
+    'по мощь': 'помощь', 'по даваемого': 'подаваемого', 'по падания': 'попадания',
+    'пе реводе': 'переводе', 'за валенных': 'заваленных', 'слу чаев': 'случаев',
+    'напа дения': 'нападения', 'жи тельства': 'жительства', 'уст ройств': 'устройств',
+    'срав нительно': 'сравнительно', 'эксп луатации': 'эксплуатации',
+    'испы таний': 'испытаний', 'воз духозаборных': 'воздухозаборных',
+    'инже нерных': 'инженерных', 'дей ствий': 'действий', 'защи щают': 'защищают',
+    'в первые': 'впервые',
+}
+
+
+def repair_text(t):
+    """Разлепляет заголовки и склеивает слова, разорванные вёрсткой PDF."""
+    v = _vocab()
+    for a, b in _REWRITES:
+        t = re.sub(a, b, t)
+    for a, b in _MERGE_EXPLICIT.items():
+        t = t.replace(a, b)
+
+    def _merge(m):
+        a, b = m.group(1), m.group(2)
+        joined = (a + b).lower().replace('ё', 'е')
+        if v.get(joined, 0) >= 2 and v.get(b.lower(), 0) <= 15:
+            return a + b
+        return m.group(0)
+
+    return re.sub(r'\b([а-яё]{1,4}) ([а-яё]{4,})\b', _merge, t)
+
+
+def repair_doc(path):
+    """Прогоняет repair_text по абзацам с одним текстовым прогоном."""
+    from docx import Document as _D
+    doc = _D(path)
+    fixed = 0
+    for par in doc.paragraphs:
+        runs = [r for r in par.runs if r.text]
+        if len(runs) != 1:
+            continue
+        src = runs[0].text
+        if len(src.split()) < 6:
+            continue
+        new = repair_text(src)
+        if new != src:
+            runs[0].text = new
+            fixed += 1
+    doc.save(path)
+    return fixed
+
+
 if __name__ == '__main__':
     per = int(sys.argv[1]) if len(sys.argv) > 1 else 660
     tot, stats, acts = make_doc(
@@ -930,7 +1116,7 @@ if __name__ == '__main__':
         'упомянуты в источниках, а в конце файла — их общий перечень. Оформление: определения — '
         'в выделенных врезках, рубрики — подзаголовками, перечисления — маркированными пунктами.',
         per)
-    _rm = cleanup_doc('ТСП. Ответы на 52 вопроса — по источникам.docx')
+    _rm = 0 if os.environ.get('NOCLEAN') == '1' else cleanup_doc('ТСП. Ответы на 52 вопроса — по источникам.docx')
     print('вычищено абзацев:', _rm)
     vis = sum(len(p.text.split()) for p in
               Document('ТСП. Ответы на 52 вопроса — по источникам.docx').paragraphs)
