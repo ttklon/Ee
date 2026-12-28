@@ -79,6 +79,42 @@ def similar(a, b):
     return inter / max(1, min(len(a), len(b))) > 0.68
 
 
+# Точечные поисковые термины для вопросов, по которым раньше не хватало материала
+EXTRA_TERMS = {
+    2: ['подготовка карты', 'склеивание', 'подъем карты', 'подъём карты', 'складывание',
+        'ознакомление с картой', 'рабочая карта', 'наклейка', 'подтушевка', 'зарамка', 'подтушевки'],
+    36: ['боевой приказ', 'приказ', 'замысел', 'боевой', 'взаимодействие', 'уяснение задачи'],
+    3: ['масштаб', 'численный масштаб', 'именованный масштаб', 'линейный масштаб',
+        'топографическая карта', 'номенклатура', 'точность масштаба'],
+    12: ['дп-5', 'дп-5б', 'дп-5в', 'радиометр', 'рентгенметр', 'мощность дозы',
+         'поддиапазон', 'экран', 'блок детектирования'],
+    21: ['сигнал', 'оповещение', 'воздушная тревога', 'радиационная опасность',
+         'химическая тревога', 'отбой', 'угроза нападения'],
+    43: ['азимут', 'магнитный азимут', 'движение по азимуту', 'обход препятствия',
+         'ориентир', 'визир'],
+    48: ['оборона', 'наступление', 'система огня', 'инженерное оборудование',
+         'окоп', 'позиция', 'боевой порядок'],
+    9: ['компас', 'адрианова', 'магнитная стрелка', 'лимб', 'визир', 'азимут', 'ориентирование'],
+    4: ['координаты', 'географические координаты', 'прямоугольные координаты', 'широта', 'долгота', 'километровая сетка'],
+    41: ['массовые беспорядки', 'группа рассредоточения', 'группа изъятия', 'оцепление', 'боевой порядок'],
+    45: ['номенклатура', 'открытая местность', 'закрытая местность', 'лист карты', 'масштабный ряд'],
+    47: ['дезактивация', 'дегазация', 'дезинфекция', 'специальная обработка', 'раствор'],
+    51: ['управление', 'оперативный штаб', 'решение', 'расчёт времени', 'этапы', 'система управления'],
+    52: ['ориентирование карты', 'ориентирование на местности', 'азимут', 'ориентир', 'движение по маршруту'],
+}
+EXTRA_FILES = {
+    12: ['заречнев', 'федулов', 'гричанов'],
+}
+CORE_TERMS = {
+    2: ['склеивание', 'подтушевка', 'подъем карты', 'подъём карты', 'складывание',
+        'ознакомление с картой', 'зарамка'],
+    12: ['дп-5', 'поддиапазон', 'зонд', 'блок детектирования', 'рентгенметр'],
+    47: ['дезактивац', 'дегазац', 'дезинфекц', 'специальная обработка'],
+}
+EXTRA_ANSWERS = {2: [92, 93], 3: [71, 62, 48], 12: [84, 90], 21: [84, 86],
+                 43: [45, 76], 48: [96, 97, 99], 36: [34, 35, 60]}
+
+
 def key_terms(num):
     """Опорные термины вопроса: опорные слова + термины конспекта и анкеров."""
     terms = set()
@@ -89,16 +125,27 @@ def key_terms(num):
         terms.add(st)
     for a in A.ANCHORS.get(num, []):
         terms.add(a.lower().replace('ё', 'е'))
+    for t in EXTRA_TERMS.get(num, []):
+        terms.add(t.lower().replace('ё', 'е'))
     return terms
+
+
+_WEAP = re.compile(r'Пистолет-пулемет|Электрошоковое устройство|Аэрозольный распылитель|'
+                   r'досмотровый металлоискатель|Бинокль|Карабин|травматический', re.I)
 
 
 def artifact(t):
     """Признаки мусорного фрагмента, недопустимые в готовом тексте."""
+    if len(t.split()) < 40 and _WEAP.search(t):
+        return True
+    if re.search(r'(?::|—|–)\s*;', t):
+        return True
     if BAD_RE.search(t):
         return True
     if '=' in t or '\u2192' in t or '\u00d7' in t:
         return True
-    if t.count('(') >= 2 and t.count(' — ') >= 2:
+    if t.count('(') >= 2 and t.count(' — ') >= 2 and not re.match(
+            r'^(ДП-\d|ВПХР|ДП-22|ИД-1|ВПХР)', t):
         return True
     if re.search(r'\b[XY]\s*[—–]', t):
         return True
@@ -143,6 +190,12 @@ class Cleaner:
             return False
         if '=' in t or '→' in t or '×' in t:
             return False
+        _kw = [k for k in key_terms(num) if len(k) >= 6]
+        _low = t.lower().replace('ё', 'е')
+        _ex = [x for x in CORE_TERMS.get(num, [x for x in EXTRA_TERMS.get(num, []) if len(x) >= 4])]
+        if _kw and sum(1 for k in _kw if k in _low) < 2:
+            if not any(x.lower().replace('ё', 'е') in _low for x in _ex):
+                return False
         if t.count('(') >= 2 and t.count(' — ') >= 2:      # телеграфные конспекты
             return False
         if re.search(r'\b[XY]\s*[—–]', t):                 # «X — вертикальные линии»
@@ -212,8 +265,22 @@ def _norm_act(a):
     return a
 
 
+_KNOWN_FZ = {
+    '3': 'Федеральный закон «О полиции»',
+    '35': 'Федеральный закон «О противодействии терроризму»',
+    '54': 'Федеральный закон «О собраниях, митингах, демонстрациях, шествиях и пикетированиях»',
+    '68': 'Федеральный закон «О защите населения и территорий от чрезвычайных ситуаций природного и техногенного характера»',
+    '342': 'Федеральный закон «О службе в органах внутренних дел Российской Федерации»',
+    '226': 'Федеральный закон «О противодействии экстремистской деятельности»',
+    '150': 'Федеральный закон «Об оперативно-розыскной деятельности»',
+}
+
+
 def canon(a):
     low = a.lower()
+    mfz = re.search(r'№\s*(\d{1,3})\s*-?\s*фз', low) or re.search(r'№\s*(\d{1,3})\s*-?\.?$', low)
+    if mfz and mfz.group(1) in _KNOWN_FZ and 'закон' in low:
+        return _KNOWN_FZ[mfz.group(1)]
     if 'о полиции' in low:
         return 'Федеральный закон «О полиции»'
     if 'о службе в органах внутренних дел' in low:
@@ -222,6 +289,7 @@ def canon(a):
     if m:
         return f'Приказ МВД России № {m.group(1)}'
     m = re.search(r'№\s*([0-9\-]+)', a)
+    a = re.sub(r'«[А-ЯЁ]{1,3}\s+', '«', a)
     a = re.sub(r'\s+', ' ', a).strip(' ,;')
     return a[0].upper() + a[1:] if a else a
 
@@ -245,11 +313,78 @@ def acts_in(text):
 
 
 # ---------------------------------------------------------------- пулы
+
+# --- краткие ответы (docx, 104 вопроса) как дополнительный источник ----------
+def _docx_blocks():
+    import os
+    from docx import Document as _Doc
+    path = os.path.join('answers', 'Тактико-специальная подготовка',
+                        'Тактико-специальная подготовка. Краткие ответы 1–104.docx')
+    if not os.path.exists(path):
+        return []
+    doc = _Doc(path)
+    out, cur, buf = [], None, []
+    for par in doc.paragraphs:
+        t = (par.text or '').strip()
+        if not t:
+            continue
+        if par.style.name == 'Heading 1' and t.lower().startswith('вопрос'):
+            if cur:
+                out.append(cur + (buf,))
+            num = re.match(r'Вопрос\s*(\d+)', t)
+            cur = (int(num.group(1)) if num else 0, t)
+            buf = []
+            continue
+        if par.style.name == 'Heading 2':
+            continue
+        if cur is not None:
+            buf.append(t)
+    if cur:
+        out.append(cur + (buf,))
+    return out
+
+
+USE_DOCX = False
+DOCX_BLOCKS = _docx_blocks()
+
+
+def docx_blocks_for(num, cap=700):
+    """Фрагменты кратких ответов, тематически близкие к вопросу."""
+    if not DOCX_BLOCKS:
+        return []
+    from difflib import SequenceMatcher
+    base = (QUESTIONS.get(num, '') + ' ' + T.B.KONS_FULL.get(num, '')).lower()
+    base_st = P.stems(base)
+    scored = []
+    for bn, title, paras in DOCX_BLOCKS:
+        tt = title.lower().split('.', 1)[-1]
+        st = P.stems(tt)
+        if not st:
+            continue
+        ov = len(st & base_st) / max(1, len(st))
+        sc = ov + SequenceMatcher(None, tt[:60], base[:60]).ratio() * 0.5
+        scored.append((sc, bn, tt, paras))
+    scored.sort(reverse=True)
+    out = []
+    for sc, bn, tt, paras in scored[:2]:
+        if sc < 0.45:
+            break
+        _kw = [k for k in key_terms(num) if len(k) >= 5]
+        for t in paras:
+            t = T.polish(t)
+            _lt = t.lower().replace('ё', 'е')
+            if t and len(t.split()) >= 12 and any(k in _lt for k in _kw):
+                out.append(('__docx__', bn, t))
+            if sum(len(x[2].split()) for x in out) >= cap:
+                return out
+    return out
+
 def pool(num, want_pdf=6000, want_repo=900, strict_files=True):
     terms = sorted(key_terms(num))
     kw = P.stems(QUESTIONS[num] + ' ' + T.B.KONS_FULL.get(num, '') + ' ' + ' '.join(terms))
-    files = A.FILES.get(num) if strict_files else None
-    pick_anchors = sorted(terms, key=len, reverse=True)[:4]
+    files = None if (num in EXTRA_TERMS and strict_files) else (A.FILES.get(num) if strict_files else None)
+    single = [t for t in terms if ' ' not in t and len(t) >= 5]
+    pick_anchors = sorted(single, key=len, reverse=True)[:4]
     picks = SRC.pick(kw, pick_anchors, want_pdf * 3, set(), min_hits=1, files=files)
     picks.sort(key=lambda x: (-T.B.score(num, x[2]), x[0], x[1]))
     out = []
@@ -268,15 +403,25 @@ def pool(num, want_pdf=6000, want_repo=900, strict_files=True):
                 if t:
                     out.append((f, pg, t))
 
-    ids = MAP.get(num) or T.auto_answer_ids(num)
+    ids = list(dict.fromkeys(list(MAP.get(num, [])) + EXTRA_ANSWERS.get(num, [])))
+    if not ids:
+        ids = T.auto_answer_ids(num)
     for line in T.repo_blocks_ids(ids, want_repo):
         t = T.polish(line)
         if t and len(t.split()) >= 22 and re.search(r'[.!?]$', t) and '=' not in t:
             out.append(('__repo__', ids, t))
+    if USE_DOCX:
+        out.extend(docx_blocks_for(num, want_repo))
     return out
 
 
-TYPO_FIX = [(r'\bсо северн', 'с северн'), (r'\bДля определение\b', 'Для определения'),
+TYPO_FIX = [(r'\b([А-ЯЁ]{2,})- (\d)', r'\1-\2'),
+            (r'(?<=[а-яёА-ЯЁ])\s+-(?=[а-яёА-ЯЁ])', '-'),
+            (r'(?<=[а-яё])(?=\d)', ' '),
+            (r'(\S)\s—\s\d+\s+', r'\1 '),
+            (r'\bдля,\s+', 'для '),
+            (r'\bоб служиван', 'обслуживан'), (r'\bукры ваем', 'укрываем'),
+            (r'\bоб служива', 'обслужива'), (r'\bснаря жен', 'снаряжен'), (r'\bсо северн', 'с северн'), (r'\bДля определение\b', 'Для определения'),
             (r'\bв соответствие с\b', 'в соответствии с'),
             (r'\bто-же\b', 'то же'), (r'\bтак-же\b', 'так же')]
 
@@ -377,6 +522,7 @@ def make_doc(out, title, subtitle, note_text, per_question):
         toc_line(f'{n}. {QUESTIONS[n]}')
 
     cleaner = Cleaner()
+    emitted_all = set()
     total = 0
     stats = []
     all_acts = []
@@ -388,6 +534,7 @@ def make_doc(out, title, subtitle, note_text, per_question):
 
         candidates = pool(num)
         texts = []
+        relaxed = num in EXTRA_TERMS
         for attempt, cand in enumerate((candidates, candidates)):
           if attempt == 0:
             pool_list = candidates
@@ -402,16 +549,36 @@ def make_doc(out, title, subtitle, note_text, per_question):
                     t = prev + ' ' + t
             for _a, _b in TYPO_FIX:
                 t = re.sub(_a, _b, t)
-            if not cleaner.ok(t, num):
+            if relaxed:
+                tt = re.sub(r'^(?:[▪•●■·\-–—−]\s*)+', '', t).strip()
+                low2 = tt.lower().replace('ё', 'е')
+                hits2 = sum(1 for q in key_terms(num) if len(q) >= 6 and q in low2)
+                _ex2 = [x for x in CORE_TERMS.get(num, [x for x in EXTRA_TERMS.get(num, []) if len(x) >= 4])]
+                if any(x.lower().replace('ё', 'е') in low2 for x in _ex2):
+                    hits2 = max(hits2, 2)
+                anch2 = EXTRA_TERMS.get(num, []) + A.ANCHORS.get(num, [])
+                anch_hit = any(a.lower().replace('ё', 'е') in low2 for a in anch2 if a)
+                okk = (len(tt.split()) >= 18 and tt[:1].isupper()
+                       and re.search(r'[.!?;]$', tt) and not artifact(tt)
+                       and hits2 >= 2 and anch_hit)
+            else:
+                okk = cleaner.ok(t, num)
+            if not okk:
                 continue
             texts.append((T.fix_text(t), rubric_of(t)))
           if len(' '.join(x[0] for x in texts).split()) >= 300:
             break
 
         if sum(len(t.split()) for t, _ in texts) < 220:
+            anch3 = (EXTRA_TERMS.get(num, []) + A.ANCHORS.get(num, []))
             for f, pg, tx in candidates:
                 t = T.fix_text(tx)
                 if len(t.split()) < 14 or BAD_RE.search(t):
+                    continue
+                if re.match(r'^[А-ЯЁ][а-яё]*(ть|ать|ить|еть|ыть|уть)\b', t) and '—' in t:
+                    continue
+                _l3 = t.lower().replace('ё', 'е')
+                if not any(a.lower().replace('ё', 'е') in _l3 for a in anch3 if a):
                     continue
                 if t not in [x[0] for x in texts]:
                     texts.append((t, rubric_of(t)))
@@ -430,9 +597,23 @@ def make_doc(out, title, subtitle, note_text, per_question):
             sc = 2 * sum(1 for s in stems if s in term) + sum(1 for a in anchors if a in term)
             if sc > best_sc:
                 best_sc, best = sc, t
-        definition = best.split('. ')[0][:400] if best else ''
-        if definition and not definition.endswith('.'):
-            definition += '.'
+        if best_sc < 1:
+            best = None
+        if not best:
+            for t, rub in texts:
+                head = ' '.join(re.split(r'(?<=[.!?])\s+', t)[:2])
+                if re.search(r'\s—\s', head):
+                    best = head
+                    break
+        definition = ''
+        if best:
+            parts = [x for x in re.split(r'(?<=[.!?])\s+', best) if x]
+            definition = parts[0] if parts else ''
+            if re.search(r'\b(ст|п|рис|табл|г|гг|д|др|им|напр|тыс|млн|руб)\.$', definition.lower()):
+                definition = ' '.join(parts[:2])
+            definition = definition[:420].strip()
+            if definition and not definition.endswith('.'):
+                definition += '.'
 
         emitted = []
         if definition:
@@ -468,7 +649,7 @@ def make_doc(out, title, subtitle, note_text, per_question):
                         rendered += len(lead.split())
                     for it in items:
                         it = re.sub(r'^(?:[▪•●■·\-–—]\s*)+', '', T.fix_text(it)).strip()
-                        if it:
+                        if it and not artifact(it) and not re.search(r'(:|—|–)\s*;', it):
                             chunk_used.append(('b', it))
                             rendered += len(it.split())
                 else:
@@ -481,10 +662,50 @@ def make_doc(out, title, subtitle, note_text, per_question):
                 continue
             subhead(label)
             for kind, t in chunk_used:
+                kk = re.sub(r'\W+', '', t.lower())[:80]
+                if kk in emitted_all:
+                    continue
+                emitted_all.add(kk)
                 rich(t, num, bullet=(kind == 'b'))
                 emitted.append(t)
                 cleaner.seen_keys.append(ngram_key(t))
             total += rendered
+
+        # второй, более мягкий добор по теме (для «тонких» вопросов)
+        need_res2 = 400 if num in EXTRA_TERMS else 300
+        if sum(len(t.split()) for t in emitted) < need_res2:
+            anch6 = (EXTRA_TERMS.get(num, []) + A.ANCHORS.get(num, []))
+            reserve2 = []
+            for f, pg, tx in pool(num, want_pdf=3000, want_repo=1200):
+                t = T.fix_text(tx)
+                _l6 = t.lower().replace('\u0451', '\u0435')
+                if len(t.split()) < 14 or artifact(t):
+                    continue
+                if anch6 and not any(a.lower().replace('\u0451', '\u0435') in _l6 for a in anch6 if a):
+                    continue
+                if sum(1 for q in key_terms(num) if len(q) >= 5 and q in _l6) < 2:
+                    continue
+                if any(similar(ngram_key(t), k) for k in cleaner.seen_keys):
+                    continue
+                kk6 = re.sub(r'\W+', '', t.lower())[:80]
+                if kk6 in emitted_all:
+                    continue
+                reserve2.append(t)
+                if sum(len(x.split()) for x in reserve2) >= 460:
+                    break
+            if reserve2:
+                subhead('Дополнительно по теме')
+                for t in reserve2:
+                    for part in (T.chunk(t, 85) or [t]):
+                        part = T.fix_text(part)
+                        kk = re.sub(r'\W+', '', part.lower())[:80]
+                        if not part or kk in emitted_all:
+                            continue
+                        emitted_all.add(kk)
+                        rich(part, num)
+                        emitted.append(part)
+                        cleaner.seen_keys.append(ngram_key(part))
+                        total += len(part.split())
 
         # НПА, упомянутые в этом вопросе
         q_words_now = sum(len(t.split()) for t in emitted)
@@ -496,6 +717,12 @@ def make_doc(out, title, subtitle, note_text, per_question):
                 if not t or len(t.split()) < 15 or not re.search(r'[.!?]$', t):
                     continue
                 if artifact(t):
+                    continue
+                _l4 = t.lower().replace('ё', 'е')
+                _anch = (EXTRA_TERMS.get(num, []) + A.ANCHORS.get(num, []))
+                if _anch and not any(a.lower().replace('ё', 'е') in _l4 for a in _anch if a):
+                    continue
+                if sum(1 for q in key_terms(num) if len(q) >= 5 and q in _l4) < 2:
                     continue
                 if any(similar(ngram_key(t), k) for k in cleaner.seen_keys):
                     continue
@@ -513,11 +740,18 @@ def make_doc(out, title, subtitle, note_text, per_question):
                         emitted.append(part)
                         cleaner.seen_keys.append(ngram_key(part))
 
-        if sum(len(t.split()) for t in emitted) < 260:      # резерв: любые пригодные фрагменты
+        need_res = 400 if num in EXTRA_TERMS else 260
+        if sum(len(t.split()) for t in emitted) < need_res:   # резерв: любые пригодные фрагменты
             reserve = []
             for f, pg, tx in pool(num, want_pdf=2400, want_repo=900):
                 t = T.fix_text(tx)
                 if len(t.split()) < 12 or artifact(t):
+                    continue
+                _l5 = t.lower().replace('ё', 'е')
+                _anch5 = (EXTRA_TERMS.get(num, []) + A.ANCHORS.get(num, []))
+                if _anch5 and not any(a.lower().replace('ё', 'е') in _l5 for a in _anch5 if a):
+                    continue
+                if sum(1 for q in key_terms(num) if q and q in _l5) < 2:
                     continue
                 if any(similar(ngram_key(t), k) for k in cleaner.seen_keys):
                     continue
@@ -529,8 +763,10 @@ def make_doc(out, title, subtitle, note_text, per_question):
                 for t in reserve:
                     for part in (T.chunk(t, 85) or [t]):
                         part = T.fix_text(part)
-                        if not part:
+                        kk = re.sub(r'\W+', '', part.lower())[:80]
+                        if not part or kk in emitted_all:
                             continue
+                        emitted_all.add(kk)
                         rich(part, num)
                         emitted.append(part)
                         cleaner.seen_keys.append(ngram_key(part))
@@ -556,6 +792,24 @@ def make_doc(out, title, subtitle, note_text, per_question):
                             emitted.append(part)
                             cleaner.seen_keys.append(ngram_key(part))
 
+        if num in EXTRA_TERMS and sum(len(t.split()) for t in emitted) < 430:
+            for f, pg, tx in pool(num, want_pdf=4000, want_repo=1200):
+                parts = [x for x in re.split(r'(?<=[.!?])\s+', T.fix_text(tx)) if x]
+                for start in (1, 2, 3):
+                    win = ' '.join(parts[start:start + 4]).strip()
+                    if len(win.split()) < 25 or artifact(win):
+                        continue
+                    win = T.fix_text(win)
+                    kk = re.sub(r'\W+', '', win.lower())[:80]
+                    if kk in emitted_all or not win[:1].isupper():
+                        continue
+                    emitted_all.add(kk)
+                    rich(win, num)
+                    emitted.append(win)
+                    cleaner.seen_keys.append(ngram_key(win))
+                if sum(len(t.split()) for t in emitted) >= 430:
+                    break
+
         acts = acts_in(' '.join(emitted))
         if acts:
             npa_line('; '.join(acts) + '.')
@@ -568,11 +822,99 @@ def make_doc(out, title, subtitle, note_text, per_question):
     if all_acts:
         _p('<w:pPr><w:pageBreakBefore/></w:pPr>')
         h1('Нормативные правовые акты, упомянутые в ответах')
-        for a in sorted(all_acts, key=str.lower):
+        good = [x for x in all_acts if len(x) <= 140 and re.match(
+            r'^(Федеральный закон|Приказ|Постановление Правительства|Указ Президента|'
+            r'Уголовный кодекс|Кодекс|Конституция|Закон)', x)
+            and ('«' not in x or re.search(r'«(О|Об)\s', x))]
+        for a in sorted(good, key=str.lower):
             rich(a[0].upper() + a[1:] + '.', 0)
 
     doc.save(out)
     return total, stats, all_acts
+
+
+
+def cleanup_doc(path):
+    """Финальная вычитка: повторы, абзацы не по теме, сиротские пункты."""
+    from docx import Document as _D
+    RUB = ('Понятие и определение', 'Назначение и задачи', 'Виды и классификация',
+           'Порядок и этапы действий', 'Особенности и требования',
+           'Дополнительно по источникам', 'Дополнительно по теме')
+    doc = _D(path)
+    removed = 0
+
+    def kill(par):
+        nonlocal removed
+        try:
+            par._element.getparent().remove(par._element)
+            removed += 1
+        except Exception:
+            pass
+
+    # A. повторы, мусорные вставки, абзацы без опоры на термины вопроса
+    cur, seen = 0, set()
+    for par in list(doc.paragraphs):
+        txt = (par.text or '').strip()
+        m = re.match(r'^Вопрос\s+(\d+)\.', txt)
+        if m:
+            cur = int(m.group(1))
+            continue
+        if len(txt.split()) < 8:
+            continue
+        if re.search(r'(:|—|–)\s*;', txt):
+            kill(par)
+            continue
+        key = re.sub(r'\W+', '', txt.lower())[:100]
+        if key in seen:
+            kill(par)
+            continue
+        seen.add(key)
+        if cur and txt not in RUB:
+            kw = [k for k in key_terms(cur) if len(k) >= 5]
+            low = txt.lower().replace('ё', 'е')
+            if kw and not any(k in low for k in kw):
+                kill(par)
+
+    # B. жёсткая тематическая зачистка для вопросов с ядром терминов
+    cur, lead = 0, ''
+    for par in list(doc.paragraphs):
+        txt = (par.text or '').strip()
+        m = re.match(r'^Вопрос\s+(\d+)\.', txt)
+        if m:
+            cur = int(m.group(1))
+            lead = ''
+            continue
+        if cur not in CORE_TERMS or len(txt.split()) < 4 or txt in RUB or txt.startswith('НПА:'):
+            continue
+        core = [c.lower().replace('ё', 'е') for c in CORE_TERMS[cur]]
+        body = (lead + ' ' + txt) if txt.startswith('▪') else txt
+        if not txt.startswith('▪'):
+            lead = txt if txt.endswith(':') else ''
+        low = body.lower().replace('ё', 'е')
+        if any(c in low for c in core):
+            continue
+        kill(par)
+
+    # C. сиротские пункты и пустые рубрики
+    paras = list(doc.paragraphs)
+    for k in range(len(paras) - 2):
+        if (paras[k].text or '').strip() in RUB:
+            nxt = (paras[k + 1].text or '').strip()
+            after = (paras[k + 2].text or '').strip()
+            if nxt.startswith('▪') and len(nxt.split()) < 6 and (
+                    after in RUB or after.startswith('НПА:') or
+                    re.match(r'^Вопрос\s+\d+\.', after)):
+                kill(paras[k + 1])
+    paras = [p for p in doc.paragraphs]
+    for k, par in enumerate(paras):
+        txt = (par.text or '').strip()
+        if txt in RUB or txt == 'Нормативные правовые акты, упомянутые в ответах':
+            nxt = (paras[k + 1].text or '').strip() if k + 1 < len(paras) else ''
+            if not nxt or nxt in RUB or re.match(
+                    r'^(Вопрос\s+\d+\.|НПА:|Нормативные)', nxt):
+                kill(par)
+    doc.save(path)
+    return removed
 
 
 if __name__ == '__main__':
@@ -588,6 +930,8 @@ if __name__ == '__main__':
         'упомянуты в источниках, а в конце файла — их общий перечень. Оформление: определения — '
         'в выделенных врезках, рубрики — подзаголовками, перечисления — маркированными пунктами.',
         per)
+    _rm = cleanup_doc('ТСП. Ответы на 52 вопроса — по источникам.docx')
+    print('вычищено абзацев:', _rm)
     vis = sum(len(p.text.split()) for p in
               Document('ТСП. Ответы на 52 вопроса — по источникам.docx').paragraphs)
     print('слов в файле:', vis, '| часов:', round(vis / 115 / 60, 2),
