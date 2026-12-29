@@ -56,6 +56,7 @@ def anchors_of(num):
 
 
 from tsp_q_anchors import Q_ANCHORS, Q_BAN, Q_FORCE
+from tsp_overrides import Q_TEXT
 FILE_HINTS = {}
 for _n in range(1, 11):
     FILE_HINTS[_n] = ['топографическая', 'картография', 'тема 4', 'тема 5', 'тема 3']
@@ -495,9 +496,13 @@ def build(per_question):
         r.font.color.rgb = RGBColor.from_string(NAVY)
         border(h, 'bottom', '12', NAVY)
 
-        texts = take(n, per_question)
-        if len(' '.join(texts).split()) < per_question * 0.75:
-            texts = take(n, per_question, reuse=True)
+        texts = Q_TEXT.get(n, [])
+        need = per_question - len(' '.join(texts).split())
+        if need > 60:
+            extra = take(n, need)
+            if len(' '.join(extra).split()) < need * 0.75:
+                extra = take(n, need, reuse=True)
+            texts = texts + extra
         total += len(' '.join(texts).split())
 
         # 1. определение / суть
