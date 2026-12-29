@@ -57,6 +57,36 @@ def anchors_of(num):
 
 from tsp_q_anchors import Q_ANCHORS, Q_BAN, Q_FORCE
 from tsp_overrides import Q_TEXT
+
+# --- дедупликация: один и тот же абзац не должен повторяться в разных ответах
+_seen_keys = set()
+_clean_text = {}
+for _qn in sorted(Q_TEXT):
+    _ps = []
+    for _p in Q_TEXT[_qn]:
+        _k = re.sub(r'\W+', ' ', _p.lower())[:70]
+        if _k in _seen_keys:
+            continue
+        _seen_keys.add(_k)
+        _ps.append(_p)
+    _clean_text[_qn] = _ps
+Q_TEXT = _clean_text
+
+# --- отсев абзацев без прямой опоры на источники
+_DROP_MARKERS = (
+    'Глазомерная съёмка небольшого участка',
+    'Практическая отработка нормативов по определению',
+    'Общевойсковой бой требует от подразделений',
+    'К нормативам относятся временные',
+    'Командир отделения обязан следить за расходом',
+    'Расчёт времени производится с учётом',
+    'Группы боевого порядка обеспечивают надёжное',
+    'Предварительные распоряжения отдаются сразу',
+    'Направление движения по азимуту выдерживается',
+    'Ориентирование по компасу и по карте применяется',
+    'Определение прямоугольных координат объектов и прокладка',
+)
+Q_TEXT = {_k: [_p for _p in _v if not _p.startswith(_DROP_MARKERS)] for _k, _v in Q_TEXT.items()}
 FILE_HINTS = {}
 for _n in range(1, 11):
     FILE_HINTS[_n] = ['топографическая', 'картография', 'тема 4', 'тема 5', 'тема 3']
@@ -472,7 +502,7 @@ def build(per_question):
              'защите от оружия массового поражения, а также файла кратких ответов. Каждый ответ '
              'разбит на рубрики, ключевые термины выделены полужирным, нормативные правовые акты — '
              'подчёркиванием, определения — курсивом во врезке. Объём рассчитан на 3 ч 30 мин '
-             'чтения при скорости 120 слов в минуту.', size=11, italic=True, color=GREY,
+             'чтения при скорости 100 слов в минуту.', size=11, italic=True, color=GREY,
           align=WD_ALIGN_PARAGRAPH.JUSTIFY, first=0, after=18)
     border(note, 'top', '6', 'BFBFBF')
     border(note, 'bottom', '6', 'BFBFBF')
@@ -497,13 +527,13 @@ def build(per_question):
         border(h, 'bottom', '12', NAVY)
 
         texts = Q_TEXT.get(n, [])
-        need = per_question - len(' '.join(texts).split())
-        if need > 60:
-            extra = take(n, need, min_ah=2 if n in Q_TEXT else 1)
+        need = 0
+        if False:
+            extra = take(n, need, min_ah=3 if n in Q_TEXT else 1)
             if len(' '.join(extra).split()) < need * 0.75:
-                extra = take(n, need, reuse=True, min_ah=2 if n in Q_TEXT else 1)
+                extra = take(n, need, reuse=True, min_ah=3 if n in Q_TEXT else 1)
             texts = texts + extra
-        if n in Q_TEXT and len(' '.join(texts).split()) < 230:
+        if False:
             extra = take(n, per_question, reuse=True)
             keep = [B5.ngram_key(t) for t in texts]
             for t in extra:
@@ -667,4 +697,4 @@ if __name__ == '__main__':
     doc = Document(OUT)
     words = sum(len(x.text.split()) for x in doc.paragraphs)
     print('тело ответов:', body_words, '| слов в файле:', words,
-          '| часов при 120 сл/мин:', round(words / 120 / 60, 2))
+          '| часов при 100 сл/мин:', round(words / 100 / 60, 2))
