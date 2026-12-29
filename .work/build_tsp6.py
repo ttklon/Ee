@@ -512,6 +512,8 @@ def build(per_question):
                 if re.match(r'^[А-ЯЁ][^.]{2,60}?\s+[—–]\s+\S', t):
                     definition = t
                     break
+        if not definition and texts:
+            definition = texts[0]
         if definition:
             texts = [t for t in texts if t != definition]
             rubric(doc, p, 'КРАТКО')
