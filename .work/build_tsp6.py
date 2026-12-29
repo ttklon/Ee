@@ -55,7 +55,7 @@ def anchors_of(num):
     return [x.lower().replace('ё', 'е') for x in raw if len(x) >= 4]
 
 
-from tsp_q_anchors import Q_ANCHORS, Q_BAN
+from tsp_q_anchors import Q_ANCHORS, Q_BAN, Q_FORCE
 FILE_HINTS = {}
 for _n in range(1, 11):
     FILE_HINTS[_n] = ['топографическая', 'картография', 'тема 4', 'тема 5', 'тема 3']
@@ -193,7 +193,7 @@ def topic_of(num):
     for w in re.findall(r'[а-яеa-z0-9\-]{5,}', q):
         if w in GEN_Q or w in STOP:
             continue
-        stem = w[:max(5, len(w) - 2)]
+        stem = w[:6]
         if stem not in out:
             out.append(stem)
     return out
@@ -219,8 +219,19 @@ def _sentences():
                 continue
             if len(re.findall(r'\b[А-ЯЁ]\b', t)) >= 3:
                 continue
-            if re.search(r'Вопрос\u00a0?№|Назовите|ответьте|В теоретической части|'
-                         r'Учебные вопросы|Контрольные вопросы', t):
+            if re.match(r'^[-–—•▪●]\s', t):
+                continue
+            if not re.search(r'\b\w+(?:ется|ются|ать|ять|ить|еть|ет|ит|ют|ал|ил|ли|ует|ится|ается)\b', t):
+                continue
+            if re.search(r'Вопрос\s*№|Назовите|ответьте|В теоретической части|'
+                         r'Учебные вопросы|Контрольные вопросы|Задание\s*№|Приложение\s*№|'
+                         r'\bРис\.|Примечание|[а-яё]\s+Рис\b', t):
+                continue
+            if re.match(r'^[бвгдежз]\)', t) or re.search(r'\bвариант\s*№', t):
+                continue
+            if re.search(r'§|Упражнение|На занятии|пособия является|методической помощью|'
+                         r'учебного занятия|данного пособия|пособии представлен|'
+                         r'учебно-методическом|=|±', t):
                 continue
             low = t.lower().replace('ё', 'е')
             _SENTS.append([prio, name, n, i, low, t])
@@ -239,6 +250,10 @@ def take(num, budget, hints_on=True, reuse=False):
         h = sum(1 for a in anch if hit_anchor(low, a))
         if h:
             by_file[rec[1]] = by_file.get(rec[1], 0) + h
+    forced = Q_FORCE.get(num, [])
+    if forced:
+        by_file = {f: h for f, h in by_file.items()
+                   if any(x in f.lower().replace('ё', 'е') for x in forced)}
     banned = Q_BAN.get(num, [])
     ranked = sorted(by_file.items(), key=lambda kv: -kv[1])
     ranked = [(f, h) for f, h in ranked
@@ -263,6 +278,15 @@ def take(num, budget, hints_on=True, reuse=False):
             score += 1
         cand.append((score, name, n, i, t))
     cand.sort(key=lambda x: (-x[0], x[1], x[2], x[3]))
+    if top:
+        strong = [c for c in cand if any(w in c[4] for w in top)]
+        weak = [c for c in cand if c not in strong]
+        strong_words = sum(len(c[4].split()) for c in strong)
+        if strong_words >= budget * 0.5:
+            cand = [(c[0] + 100, c[1], c[2], c[3], c[4]) for c in strong]
+        else:
+            cand = ([(c[0] + 100, c[1], c[2], c[3], c[4]) for c in strong]
+                    + [c for c in weak])
     picked, total, keys = [], 0, []
     for score, name, n, i, t in cand:
         k = B5.ngram_key(t)
@@ -270,13 +294,13 @@ def take(num, budget, hints_on=True, reuse=False):
                 B5.similar(k, u) > 0.7 for u in USED_KEYS)):
             continue
         keys.append(k)
-        picked.append((name, n, i, t))
+        picked.append((0 if score >= 100 else 1, name, n, i, t))
         total += len(t.split())
         if total >= budget * 1.25:
             break
-    picked.sort(key=lambda x: (x[0], x[1], x[2]))
+    picked.sort(key=lambda x: (x[0], x[1], x[2], x[3]))
     blocks, cur, cur_src = [], [], None
-    for name, n, i, t in picked:
+    for _rank, name, n, i, t in picked:
         if cur and (name, n) == cur_src and len(' '.join(cur).split()) < 60:
             cur.append(t)
             continue
@@ -285,6 +309,13 @@ def take(num, budget, hints_on=True, reuse=False):
         cur, cur_src = [t], (name, n)
     if cur:
         blocks.append(' '.join(cur))
+    def _is_def(x):
+        return bool(re.search(r'^[^.]{4,90}\s[—–:-]\s', x)) and not x.startswith(('1)', '2)', '3)'))
+
+    defs = [x for x in blocks if _is_def(x)]
+    if defs:
+        lead = defs[0]
+        blocks = [lead] + [x for x in blocks if x is not lead]
     out = []
     for b in blocks:
         b = re.sub(r'\s*:\s*\d+\.?\s*$', '.', b)
@@ -305,6 +336,7 @@ ACTS = re.compile(r'(Федеральн\w+ закон\w*[^,;.]{0,60}|Прика�
 def hygiene(t):
     """Чистит артефакты PDF: номера страниц, заголовки капсом, маркеры списков."""
     t = re.sub(r'^\s*\d{1,3}\s+(?=[А-ЯЁа-яё])', '', t)
+    t = re.sub(r'^\s*(?:РАЗДЕЛ|ГЛАВА|ТЕМА)\s+[IVXLC\d]+[.:]?\s*', '', t)
     t = re.sub(r'(?<=[а-яё])\s\d{1,3}\s+(?=[А-ЯЁ][а-яё])', ' ', t)
     t = re.sub(r'\b(?:[А-ЯЁ]{2,}\s+){2,}(?=\S)', ' ', t)
     t = re.sub(r'(\b[А-ЯЁ][А-Яа-яё]{3,}):\s+\1:\s*', r'\1: ', t)
@@ -323,6 +355,8 @@ def polish(t):
     t = hygiene(t)
     t = re.sub(r'\s+', ' ', t).strip()
     t = re.sub(r'^[▪•●■·\-\s]+', '', t)
+    t = re.sub(r'^\d{1,3}\s*[-–—)]\s*', '', t)
+    t = re.sub(r'^\d{1,3}\s*\)\s*', '', t)
     t = re.sub(r'\s*\(\s*', ' (', t)
     t = re.sub(r'\s*\)', ')', t)
     if t and t[0].islower():
