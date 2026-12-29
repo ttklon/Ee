@@ -239,7 +239,7 @@ def _sentences():
     return _SENTS
 
 
-def take(num, budget, hints_on=True, reuse=False):
+def take(num, budget, hints_on=True, reuse=False, min_ah=1):
     """Ранжирует предложения источников по терминам вопроса и собирает абзацы."""
     anch = anchors_of(num)
     subj = subject_of(num) or set(anch)
@@ -270,7 +270,7 @@ def take(num, budget, hints_on=True, reuse=False):
         if name not in keep:
             continue
         ah = sum(1 for a in anch if hit_anchor(low, a))
-        if not ah:
+        if ah < min_ah:
             continue
         th = sum(1 for w in top if w in low)
         sj = sum(1 for w in subj if w in low)
@@ -499,15 +499,33 @@ def build(per_question):
         texts = Q_TEXT.get(n, [])
         need = per_question - len(' '.join(texts).split())
         if need > 60:
-            extra = take(n, need)
+            extra = take(n, need, min_ah=2 if n in Q_TEXT else 1)
             if len(' '.join(extra).split()) < need * 0.75:
-                extra = take(n, need, reuse=True)
+                extra = take(n, need, reuse=True, min_ah=2 if n in Q_TEXT else 1)
             texts = texts + extra
+        if n in Q_TEXT and len(' '.join(texts).split()) < 230:
+            extra = take(n, per_question, reuse=True)
+            keep = [B5.ngram_key(t) for t in texts]
+            for t in extra:
+                k = B5.ngram_key(t)
+                if not any(B5.similar(k, u) > 0.7 for u in keep):
+                    texts.append(t)
+                    keep.append(k)
+        ded, keep = [], []
+        for t in texts:
+            k = B5.ngram_key(t)
+            if any(B5.similar(k, u) > 0.7 for u in keep):
+                continue
+            keep.append(k)
+            ded.append(t)
+        texts = ded
         total += len(' '.join(texts).split())
 
         # 1. определение / суть
         definition = B5.DEF_OVERRIDE.get(n)
-        if not definition:
+        if n in Q_TEXT and texts:
+            definition = texts[0]
+        elif not definition:
             for t in texts:
                 if re.match(r'^[А-ЯЁ][^.]{2,60}?\s+[—–]\s+\S', t):
                     definition = t
